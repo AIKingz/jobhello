@@ -10,7 +10,7 @@ const meta = source.match(/^\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/u)?
 assert(meta, 'missing userscript header');
 const value = key => meta.split(/\r?\n/).find(line => line.startsWith('// @'+key+' '))?.trim().split(/\s+/).slice(2).join(' ');
 assert.equal(value('name'), 'JobHello');
-assert.equal(value('version'), '2.0.1');
+assert.equal(value('version'), '2.0.2');
 assert.equal(value('namespace'), 'https://github.com/AIKingz/jobhello');
 assert.equal(value('homepageURL'), value('namespace'));
 assert.equal(value('supportURL'), value('namespace')+'/issues');
@@ -258,8 +258,79 @@ function boot({pages,mode,markup}) {
         else who.textContent=it.person;
       }
       if(it.noDetailCompany)panel.querySelector('.job-company-info').remove();
+      if(it.compact) {
+        // Accessible structure of a two-column result. All names, classes and URLs are synthetic.
+        const head=document.createElement('div');
+        head.className='job-detail-header';
+        const label=document.createElement('span');
+        label.className=it.plain?'':'title';
+        label.textContent=it.wrongTitle?'其他演示岗位':it.job;
+        head.append(label);
+        const group=document.createElement('div');
+        group.className=it.semantic?'example-contact':'job-boss-info';
+        const name=document.createElement('h2');
+        name.className=it.plain?'':'name';
+        name.textContent=it.missingHR?'':(it.oldHR?'测试联系人1':it.truncated?'演示…':it.person);
+        name.insertAdjacentHTML('beforeend',' <span class="boss-active-time">刚刚活跃</span>');
+        const line=document.createElement('div');
+        line.className='boss-info-attr';
+        line.textContent=(it.corrupt?'其他演示团队':it.company)+' · 招聘HR';
+        if(it.segments){
+          name.replaceChildren(it.person,name.lastElementChild);
+          line.innerHTML='<span></span><span>·</span><span>招聘HR</span>';
+          line.firstChild.textContent=it.company;
+        }
+        group.append(name);
+        if(!it.noSubtitle)group.append(line);
+        if(it.ambiguousSubtitle)group.insertAdjacentHTML('beforeend','<p>另一个团队 · 人事经理</p>');
+        if(it.unknownRole)line.textContent=it.company+' · 职位描述';
+        panel.replaceChildren(head,group);
+        const more=document.createElement('a');
+        more.href=(it.external?'https://other.invalid':'')+ref(it.wrongRef?999:it.id)+'?source=footer';
+        more.textContent='查看更多信息';
+        if(it.decoy){
+          const other=document.createElement('div');
+          other.className=it.decoy;
+          more.className='detail-link';
+          other.append(more);panel.append(other);
+        }else if(!it.noDetailRef)panel.append(more);
+        if(it.anotherLink)panel.append(more.cloneNode(true));
+        if(it.introLink){
+          const intro=document.createElement('p');
+          intro.textContent='职位描述中的普通链接';
+          more.className='detail-link';
+          intro.append(more);
+          group.before(intro);
+        }
+        if(it.relatedPanel || it.relatedKeyword){
+          const related=document.createElement('div');
+          related.className='recommend-list';
+          related.innerHTML='<div class="job-boss-info"><h2>另一联系人</h2><p>另一个团队 · 招聘HR</p></div><button>立即沟通</button>';
+          if(it.relatedKeyword)related.append('只应在推荐里出现');
+          const other=more.cloneNode(true);other.href=ref(999);related.append(other);
+          panel.append(related);
+        }
+        if(it.shiftLink)panel.querySelector('a').className='detail-link';
+        if(it.priorDetail)group.insertAdjacentHTML('beforeend','<span>已沟通</span>');
+      }
       if(it.splitHunter)panel.insertAdjacentHTML('afterbegin','<span class="job-tag" title="猎头职位">标</span>');
       open(it,panel,false);
+      if(it.compact)panel.firstElementChild.after(panel.querySelector('.btn-startchat'));
+      if(it.keySwitch)document.addEventListener('keydown',e=>{
+        if(e.key!=='a')return;
+        card.classList.remove('active');list.querySelectorAll('.job-card-box')[1].classList.add('active');
+      });
+      if(it.shiftLink || it.shiftSubtitle) {
+        const button=panel.querySelector('.btn-startchat');
+        button.scrollIntoView=function(options) {
+          Element.prototype.scrollIntoView.call(this,options);
+          delete this.scrollIntoView;
+          queueMicrotask(()=>{
+            if(it.shiftLink)panel.querySelector('a').href=ref(777);
+            if(it.shiftSubtitle)panel.querySelector('.boss-info-attr').textContent='其他演示团队 · 招聘HR';
+          });
+        };
+      }
       if(it.driftRef || it.driftActive) {
         const btn=panel.querySelector('.btn-startchat');
         btn.scrollIntoView=function(o){
@@ -304,7 +375,10 @@ function boot({pages,mode,markup}) {
       title.onclick=e=>{
         e.preventDefault();note('detail:'+it.id);
         list.querySelectorAll('.active').forEach(n=>n.classList.remove('active'));
-        card.classList.add('active');
+        if(!it.unselected)card.classList.add('active');
+        if(it.switchSelection)setTimeout(()=>{
+          card.classList.remove('active');list.querySelectorAll('.job-card-box')[1].classList.add('active');
+        },220);
         if(it.gate){root.insertAdjacentHTML('afterbegin','<div role="alert">安全验证</div>');return;}
         if(it.latePanel)setTimeout(panelFor,950);
         else panelFor();
@@ -377,7 +451,43 @@ function success(id,dialog=false){
 }
 const single=(mode='ok')=>[[item(1,mode),item(2)]];
 const split=(id,props={})=>item(id,'ok',{split:true,...props});
+const compactCard=(id,props={})=>split(id,{compact:true,...props});
 const tests=[
+  ['jobsCompactTruncated',[[compactCard(1,{plain:true,truncated:true}),compactCard(2)]],
+    {opened:1,skip:1,history:['招聘者']},['detail:1','detail:2',...success(2)]],
+  ['jobsCompactPathConflict',[[compactCard(1,{wrongRef:true}),compactCard(2)]],
+    {opened:0,halt:true,info:'冲突'},['detail:1']],
+  ['jobsRelatedKeyword',[[compactCard(1,{relatedKeyword:true})]],
+    {opened:0,skip:1,include:'只应在推荐里出现',history:['关键词']},['detail:1']],
+  ...['semantic','segments','relatedPanel'].map(flag=>['jobsMarkup_'+flag,[[compactCard(1,{[flag]:true,plain:true})]],
+    {opened:1},['detail:1',...success(1)]]),
+  ['jobsIntroLink',[[compactCard(1,{introLink:true,noCompany:true}),compactCard(2)]],
+    {skip:1,opened:1,history:['公司']},['detail:1','detail:2',...success(2)]],
+  ['jobsSwitchUnderChat',[[compactCard(1,{keySwitch:true,active:true}),compactCard(2)]],
+    {input:'chatBrowse',event:'选中',halt:true,opened:1,photoOnly:true}],
+  ['jobsCompactFlow',[[split(1,{hunter:'alt',active:true}),compactCard(2),compactCard(3,{plain:true}),compactCard(4),compactCard(5)]],
+    {opened:4,skip:1,history:['猎头'],input:'browse'},[2,3,4,5].flatMap(id=>['detail:'+id,...success(id)])],
+  ['jobsCompactByPath',[[compactCard(1,{noCompany:true}),compactCard(2,{noSubtitle:true})]],
+    {opened:2},['detail:1',...success(1),'detail:2',...success(2)]],
+  ['jobsCompactMissing',[[compactCard(1,{missingHR:true}),compactCard(2)]],
+    {opened:1,skip:1,history:['招聘者']},['detail:1','detail:2',...success(2)]],
+  ['jobsCompactOldHR',[[compactCard(1,{active:true,hunter:'alt'}),compactCard(2,{oldHR:true})]],
+    {halt:true,opened:0,skip:2,history:['猎头','上一位招聘者']},['detail:2']],
+  ['jobsCompactActive',[[compactCard(1,{active:true})]],{opened:1},success(1)],
+  ...['wrongRef','wrongTitle','corrupt','ambiguousSubtitle','unknownRole','external','anotherLink','unselected','shiftLink','shiftSubtitle'].map(flag=>
+    ['jobsCompact_'+flag,[[compactCard(1,{[flag]:true})]],{halt:true,opened:0},['detail:1']]),
+  ...['recommend-list','related-jobs','job-description','similar-jobs','job-card-box'].map(decoy=>
+    ['jobsDecoy_'+decoy,[[compactCard(1,{decoy,noCompany:true}),compactCard(2)]],
+      {skip:1,opened:1,history:['公司']},['detail:1','detail:2',...success(2)]]),
+  ['jobsSwitchSelection',[[split(1,{switchSelection:true}),split(2)]],{halt:true,opened:0,event:'选中'},['detail:1']],
+  ['jobsBrowse',[[split(1,{latePanel:true})]],{input:'browse'},['detail:1',...success(1)]],
+  ['jobsEdit',[[split(1,{latePanel:true})]],{input:'edit',event:'input',halt:true,opened:0},['detail:1']],
+  ['jobsKey',[[split(1,{latePanel:true})]],{input:'key',event:'keydown',halt:true,opened:0},['detail:1']],
+  ['jobsClick',[[split(1,{latePanel:true})]],{input:'point',event:'pointerdown',halt:true,opened:0},['detail:1']],
+  ['jobsReasonLog',[[split(1,{hunter:'alt'}),split(2,{noCompany:true,noRef:true}),compactCard(3,{priorDetail:true}),compactCard(4)]],
+    {opened:1,skip:3,history:['猎头','缺少公司','沟通'],info:'识别问题共 1 项'},['detail:3','detail:4',...success(4)]],
+  ['browseChat',[[item(1)]],{input:'chatBrowse'},success(1)],
+  ['editChat',single('stuck'),{input:'chatEdit',event:'input',halt:true,opened:1},['open:1','1-image:image/png']],
   ['jobsUnrelatedLink',[[split(1,{noCompany:true,noDetailRef:true,unrelatedLink:true}),split(2)]],{skip:1,info:'公司'},['detail:1','detail:2',...success(2)]],
   ['jobsBusyOne',[[split(1,{busy:true}),split(2)]],{skip:1,info:'仍在加载'},['detail:2',...success(2)]],
   ['jobsOuter',[[split(1)]],{opened:1},['detail:1',...success(1)]],
@@ -542,6 +652,22 @@ async function run() {
     }
     try {
       await start();
+      if(opts.input){
+        const inChat=opts.input.startsWith('chat');
+        await page.waitForFunction(s=>localStorage.getItem('test-only')?.includes(s),inChat?'1-image:image/png':'detail:',{timeout:16000});
+        const work=context.pages().find(p=>p!==page);
+        if(opts.input==='edit' || opts.input==='chatEdit') {
+          await work.locator(inChat?'#chat-input':'.search-input').focus();
+          await work.keyboard.insertText('x');
+        } else if(opts.input==='key')await work.keyboard.press('Enter');
+        else if(opts.input==='point')await work.locator('.city-sel').click();
+        else {
+          await work.mouse.wheel(0,24);
+          await work.keyboard.press('Shift');
+          await work.keyboard.press('a');
+          await work.keyboard.press('PageDown');
+        }
+      }
       if(opts.stop || opts.exit || opts.stopBetween || opts.manual) {
         await page.waitForFunction(arg=>localStorage.getItem('test-only')?.includes(arg),opts.stopBetween?'back:1':'1-image:image/png',{timeout:17000});
         const work=context.pages().find(p=>p!==page);
@@ -556,7 +682,17 @@ async function run() {
         assert.equal(Number(await q('done').innerText()),count,'success count');
         for(const key of ['opened','skip']) if(key in opts) assert.equal(Number(await q(key).innerText()),opts[key],key);
         if(opts.info) assert((await q('status').innerText()).includes(opts.info),'missing diagnostic: '+opts.info);
-        if(opts.info && opts.skip) {
+        if(opts.event){
+          const end=await q('status').innerText();
+          assert(end.includes(opts.event) && end.includes('第 1 个扫描项'),'missing safe event or ordinal: '+end);
+        }
+        if(opts.history) {
+          const history=(await q('issueHistory').textContent()).split('\n');
+          assert.equal(history.length,opts.history.length);
+          opts.history.forEach((why,i)=>assert(history[i].includes('第 '+(i+1)+' 个扫描项')&&history[i].includes(why),history[i]));
+          assert(!/示例团队|演示岗位|测试联系人|https:|source=|离线演示/.test(history.join('')));
+        }
+        if(opts.info && opts.skip && !opts.history) {
           const summary=await q('issueHistory').textContent();
           assert(summary.includes('跳过') && !/示例团队|演示岗位|测试联系人/.test(summary),'missing or unredacted issue history');
           if(opts.info!=='列表适配失败')assert(summary.includes(opts.info),'field reason must remain on screen');

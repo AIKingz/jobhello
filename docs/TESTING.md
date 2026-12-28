@@ -1,12 +1,12 @@
-# JobHello 2.0.1 · 离线验证
+# JobHello 2.0.2 · 离线验证
 
 [返回首页](../README.md) · [测试源码](../tests/offline-test.cjs) · [安装脚本](../jobhello.user.js)
 
 ## 结果
 
-**118 项通过，0 项失败，0 个未匹配的页面请求。** 用户脚本和测试程序均通过 Node 语法检查。测试环境为 Windows、Node.js 24.14.0、Playwright 1.62.1、Chrome 159.0.8154.113。
+**154 项通过，0 项失败，0 个未匹配的页面请求。** 用户脚本和测试程序均通过 Node 语法检查。测试环境为 Windows、Node.js 24.14.0、Playwright 1.62.1、Chrome 159.0.8154.113。
 
-本次验证针对仓库中的 `jobhello.user.js`，SHA-256 为 `e177f9c4b77d48eaaa5bf17822bb2c750ff40fa4624f6cdcb94db4dae8abe458`。没有使用真实的求职账号、简历、聊天记录或投递目标。
+本次验证针对仓库中的 `jobhello.user.js`，SHA-256 为 `6928a142b7e95fc4d00a2c2bd04df9a7b44a6fa828f3963ea8eac69aeae842ef`。没有使用真实的求职账号、简历、聊天记录或投递目标。
 
 ## 如何复现
 
@@ -26,11 +26,27 @@ node tests/offline-test.cjs
 若浏览器未自动找到，可将 `CHROME_BIN` 设为本机 Chromium 系浏览器的可执行文件路径。也可只跑一部分用例。
 
 ```sh
+node tests/offline-test.cjs jobsCompactFlow jobsCompactByPath jobsCompactOldHR jobsIntroLink jobsRelatedKeyword jobsReasonLog
+node tests/offline-test.cjs jobsBrowse jobsEdit jobsKey jobsClick jobsSwitchSelection jobsSwitchUnderChat browseChat editChat
 node tests/offline-test.cjs jobsSkipOne jobsHunterAlt jobsBusyOne jobsByPath jobsWrongPath jobsReusedPane jobsBlank jobsIncompletePage oldPathBadRow
 node tests/offline-test.cjs multi fullPages drift history failure dedupe interruptedAgain stopBetween legacy
 ```
 
 测试会建立断网的临时浏览器上下文，禁用 Service Worker。只向保留域名 `offline.invalid` 返回内存中构造的示例职位、会话与合成图形。其他请求全部拒绝并计入失败条件。测试页使用本地模拟的 GM 存储，并为断言临时开放 Shadow DOM。上述替换仅存在于测试文件中。
+
+## 2.0.2 的双栏与交互回归
+
+新增 36 项。按双栏页面可见的普通文本标题、招聘人姓名与活跃信息、公司与职务副标题、底部「查看更多信息」链接构造离线结构。测试中的类名、路径、公司和招聘者都由程序生成，未复制真实网页。可见结构有助于复现现象，无法据此确认线上 DOM 类名或页面版本。
+
+| 场景 | 代表用例 | 必须满足的结果 |
+| --- | --- | --- |
+| 顺序与回执 | `jobsCompactFlow`、`jobsCompactActive`、`jobsCompactByPath` | 首张猎头卡跳过，后续四张依次核对，在每张卡上先收到图片回执再发送文字，收到文字回执后才能继续 |
+| 普通文本和分段标记 | `jobsMarkup_semantic`、`jobsMarkup_segments`、`jobsCompactTruncated` | 兼容带活跃信息的姓名标题及分段的副标题，截断姓名不能作为开聊依据 |
+| 路径与字段冲突 | `jobsCompactPathConflict`、`jobsCompact_external`、`jobsCompact_anotherLink`、`jobsCompact_shiftSubtitle` | 路径冲突、站外链接、重复入口、开聊前副标题变化均不能用于开聊 |
+| 推荐与正文 | `jobsIntroLink`、`jobsDecoy_job-description`、`jobsMarkup_relatedPanel`、`jobsRelatedKeyword` | 忽略非当前职位的链接、姓名与开聊入口，推荐卡不能让当前职位命中包含词 |
+| 防止串岗 | `jobsCompactOldHR`、`jobsCompact_unselected`、`jobsSwitchSelection`、`jobsSwitchUnderChat` | 不沿用上一位招聘者。选中项实际改变后停止，已提交图片时不得继续提交文字 |
+| 浏览与干预 | `jobsBrowse`、`browseChat`、`jobsEdit`、`editChat`、`jobsKey`、`jobsClick` | 单纯滚轮、Shift、空白处字符及翻页键不触发误停。编辑、回车和点击会中断，并显示事件类型及扫描序号 |
+| 跳过记录 | `jobsReasonLog`、`jobsCompactMissing` | 逐项显示筛选、缺字段、已有沟通等原因，单独统计识别问题。不在记录中写入公司、联系人、职位原文或链接参数 |
 
 ## 2.0.1 的列表回归
 

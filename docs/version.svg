@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="115" height="22" viewBox="0 0 115 22" role="img" aria-label="release v2.0.1">
-  <title>release v2.0.1</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="115" height="22" viewBox="0 0 115 22" role="img" aria-label="release v2.0.2">
+  <title>release v2.0.2</title>
   <rect width="115" height="22" rx="5" fill="#294451"/>
   <path d="M57 0h53a5 5 0 0 1 5 5v12a5 5 0 0 1-5 5H57Z" fill="#136665"/>
   <g font-family="Verdana,Arial,sans-serif" font-size="12" text-anchor="middle" fill="#fff">
     <text x="28.5" y="15">release</text>
-    <text x="86" y="15" font-weight="bold">v2.0.1</text>
+    <text x="86" y="15" font-weight="bold">v2.0.2</text>
   </g>
 </svg>

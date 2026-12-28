@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JobHello
 // @namespace    https://github.com/AIKingz/jobhello
-// @version      2.0.1
+// @version      2.0.2
 // @description  BOSS 直聘职位列表助手。核对招聘者、公司与岗位，先发简历图片，获回执后再发通用语。
 // @author       AIKingz (JobHello), muyuniao (upstream)
 // @homepageURL  https://github.com/AIKingz/jobhello
@@ -256,7 +256,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
 #confirm{margin:8px 0 10px}
 #summary{margin:3px 0 7px}
 </style>
-<header><div><b>JobHello</b><small>自动投递 · 2.0.1</small></div><button id="fold">收起</button></header>
+<header><div><b>JobHello</b><small>自动投递 · 2.0.2</small></div><button id="fold">收起</button></header>
 <main>
 <div class="stats"><div><b id="pages">1</b>页次</div><div><b id="seen">0</b>扫描</div><div><b id="opened">0</b>开聊</div><div><b id="done">0</b>完成</div><div><b id="skip">0</b>跳过</div></div>
 <details id="filterBox" open>
@@ -283,13 +283,19 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   const config = {...DEFAULT_CONFIG};
   const formFields = {online:'onlyOnlineBoss', debug:'debug', include:'includeDescriptionKeywords', exclude:'excludeDescriptionKeywords'};
   let picture=null, running=null, version=0, fileVersion=0;
+  function targetLabel(b) {
+    if(!b.target)return '';
+    const name=[b.target.company,b.target.person,b.target.job].filter(Boolean).join(' · ');
+    return '第 '+b.seen+' 个扫描项'+(name?' · '+name:'');
+  }
   function paint(b) {
     for (const id of ['pages','seen','opened','done','skip']) $(id).textContent=String(b[id]);
-    const name=b.target ? [b.target.company,b.target.person,b.target.job].filter(Boolean).join(' · ') : '';
+    const name=targetLabel(b);
     $('target').textContent=name||'正在检查职位列表。';
     if (b.badge && b.badge.box.isConnected) {
       b.badge.caption.textContent='JobHello · 开聊 '+b.opened+' / '+b.max+'　完成 '+b.done+'　跳过 '+b.skip;
-      b.badge.line.textContent=(name?name+'　':'')+$('status').textContent;
+      const status=$('status').textContent;
+      b.badge.line.textContent=(name?name+'　':'')+(name && status.startsWith(scanNote(b))?status.slice(scanNote(b).length):status);
     }
   }
   function show(state, text) {
@@ -418,15 +424,15 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   const compact = v => normalizeText(v).normalize('NFKC').toLowerCase().replace(/\s+/g,'');
   const rawEditor = e => (e.tagName==='TEXTAREA' ? e.value : e.innerText).replace(/\r\n?/g,'\n');
   function topmost(list) {return list.filter(n=>!list.some(o=>o!==n && o.contains(n)));}
-  function domText(root, selectors) {
+  function domText(root, selectors, accept=()=>true) {
     for (const selector of selectors) {
-      const text = displayed(showing(root,selector)[0]);
+      const text = displayed(showing(root,selector).find(accept));
       if (text) return text;
     }
     return '';
   }
-  function onlineNow(root,text) {
-    return !!showing(root,'.boss-online,.online-icon,[aria-label="在线"]').length ||
+  function onlineNow(root,text,accept=()=>true) {
+    return showing(root,'.boss-online,.online-icon,[aria-label="在线"]').some(accept) ||
       /(^|\s)(当前)?在线(\s|$)/.test(text);
   }
   // Durable marker keyed only by normalized, visible company + recruiter. No day reset.
@@ -453,7 +459,22 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   function stopNow(b,why='已请求停止。') {
     if (!b || b!==running || b.halt) return;
     b.halt=new Halt(why);
-    show('stopped',why+' 不再提交后续操作。');
+    show('stopped',scanNote(b)+why+' 不再提交后续操作。');
+  }
+  const scanNote=b=>b?.seen?'第 '+b.seen+' 个扫描项 · ':'';
+  // This guard covers both browsing and delivery. Never log key values, pasted
+  // text, or editor contents. Actual edits also have their own trusted events.
+  const inputEvents=['pointerdown','touchstart','click','keydown','beforeinput','input','change',
+    'compositionstart','cut','paste','drop','submit'];
+  function interferes(e,box) {
+    if(!e.isTrusted || e.target===box)return false;
+    if(e.type!=='keydown')return true;
+    if(['Shift','Control','Alt','Meta','CapsLock','NumLock','ScrollLock'].includes(e.key))return false;
+    if(e.ctrlKey || e.altKey || e.metaKey || e.isComposing)return true;
+    if(e.target?.isContentEditable || e.target?.closest?.(
+      'input,textarea,select,button,a[href],[role="textbox"],[role="combobox"],[role="listbox"],[role="button"],[role="option"],[role="slider"]'
+    ))return true;
+    return e.key.length!==1 && !['PageUp','PageDown','Home','End','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key);
   }
   function active(b) {
     if (b.halt) throw b.halt;
@@ -486,13 +507,13 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     d.body.append(box);
     b.badge={box,button,caption:root.querySelector('b'),line:root.querySelector('small')};
     paint(b);
-    const user=e=>{if(e.isTrusted && e.target!==box)stopNow(b,'检测到工作页上的人工操作。');};
-    const inputEvents=['pointerdown','keydown','paste','drop','wheel','touchstart'];
+    const user=e=>{if(interferes(e,box))stopNow(b,'工作页交互已中断队列（'+e.type+'）。');};
     for(const evt of inputEvents)d.addEventListener(evt,user,true);
     const watch=new MutationObserver(changes=>{
       if (b.doc!==d || running!==b || b.halt) return;
       try {
         if (b.work.document!==d) return;
+        checkSelection(b,d);
         for(const change of changes) for(const node of change.addedNodes) {
           if(node.nodeType===1 && node.matches(ALERT+','+SCREEN+','+CHECK) && !node.querySelector(COMPOSER) &&
             WARNING.test(node.textContent))throw new Halt('出现限制或验证提示。');
@@ -500,7 +521,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         pageSafety(d);
       } catch(err){stopNow(b,err instanceof Halt?err.message:'工作窗口已不可访问。');}
     });
-    watch.observe(d.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','class','style','aria-hidden']});
+    watch.observe(d.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','class','style','aria-hidden','aria-selected','aria-current']});
     b.unwatch=()=>{
       watch.disconnect();
       for(const evt of inputEvents)d.removeEventListener(evt,user,true);
@@ -521,6 +542,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   }
   function samePage(b,d) {
     requireThat(live(b)===d,'工作页在操作前发生变化。');
+    checkSelection(b,d);
   }
   async function pause(b,ms) {
     const until=performance.now()+ms;
@@ -598,6 +620,10 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   const ORG_FOOTER='.job-card-footer .boss-name,a.boss-info[href*="/gongsi/"] .boss-name,.job-card-footer .boss-info .name';
   const CO_AREA='.job-card-footer,.company-info,.job-company-info,.job-company,.job-detail-company,.info-company,.company-card,a[href*="/gongsi/"]';
   const HR_AREA='.job-boss-info,.job-author,.info-public,.recruiter-info,.hr-info';
+  const RELATED='.recommend-list,.related-jobs,.job-recommend-list,.similar-jobs,.similar-job,.recommend-job,.job-recommend,.recommend-item,.recommend-jobs,.job-related,.job-card-box,.job-card-wrapper,.job-card-wrap,.job-card-body';
+  const DESCRIPTION='.job-description,.job-desc,.job-sec-text,.job-detail-desc,.job-content-text,.description,.job-detail-text,.job-duty';
+  const HR_GROUP=HR_AREA+',.boss-info,.job-boss,.boss-info-box';
+  const SPLIT_PATH=/^\/web\/geek\/jobs\/?$/;
   const TITLE='.job-name,.position-name,.job-detail-title,.job-info .name,.job-title a,.job-title';
   const nameSelectors=['.job-name','.position-name','.job-banner .name h1','.job-banner h1','.job-detail-title','.job-title a','.job-title .name','.job-info .name','.job-title'];
   const orgSelectors=['.company-name','.company-text .name','.company-info .name','.brand-name','.job-company-info .name','.job-detail-company .name','.info-company .name','.job-company .name','.company-info h2','.company-card .name',ORG_FOOTER];
@@ -605,20 +631,20 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   const HUNTER_ICON='.icon-headhunter,.icon-head-hunter,.icon-hunter,.head-hunter,.headhunter,.headhunter-tag,.hunter-tag,.tag-hunter,.job-tag-hunter,.is-headhunter,.is-hunter,.hunter-icon';
   const BADGES='.job-card-box,.job-info,.job-title,.job-card-header,.job-card-tag,.job-label,.job-tag,.job-tag-icon,.job-badge,.badge,.tag,.icon';
   const AMBIGUOUS=/…|\.\.\.|\*{2,}/;
-  const cardActive=el=>el.matches('.active,.selected,.cur,[aria-selected="true"],[aria-current="true"]') ||
-    !!el.querySelector('.job-card-box.active,.job-card-box.selected,.job-card-body.active');
+  const cardActive=el=>el.matches('.active,.selected,.cur,.is-active,[aria-selected="true"],[aria-current="true"]') ||
+    !!el.querySelector(':is(.job-card-box,.job-card-body):is(.active,.selected,.is-active,[aria-selected="true"],[aria-current="true"])');
   const fields=[['brandName','公司'],['jobName','岗位'],['recruiter','招聘者']];
   const missing=(job,primary=false)=>fields.filter(([key])=>(!primary || key!=='recruiter') && !job[key]).map(([,label])=>label);
   const listGrace=2400, detailGrace=4000;
-  function hunterMark(root,raw) {
-    if(/猎头/.test(raw) || root.matches(HUNTER_ICON) || showing(root,HUNTER_ICON).length)return true;
+  function hunterMark(root,raw,accept) {
+    if(/猎头/.test(raw) || root.matches(HUNTER_ICON) || showing(root,HUNTER_ICON).some(accept))return true;
     const label=/猎头|head[- ]?hunter/i;
-    for(const el of [root,...showing(root,'[title],[aria-label],[alt]')]){
+    for(const el of [root,...showing(root,'[title],[aria-label],[alt]').filter(accept)]){
       if(['title','aria-label','alt'].some(k=>label.test(el.getAttribute(k)||'')))return true;
     }
     // CSS corner ribbons do not contribute to innerText.
     const win=root.ownerDocument.defaultView;
-    for(const el of [root,...showing(root,BADGES)]){
+    for(const el of [root,...showing(root,BADGES).filter(accept)]){
       for(const side of ['::before','::after']){
         const css=win.getComputedStyle(el,side);
         if(css.display!=='none' && css.visibility==='visible' && css.opacity!=='0' && label.test(css.content))return true;
@@ -626,7 +652,8 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     }
     return false;
   }
-  function cleanName(v){return normalizeText(v.split(/\s*[·•|｜]\s*/)[0].replace(/\s+(?:在线|刚刚活跃)$/,''));}
+  const ACTIVE_SUFFIX=/(?:当前在线|在线|(?:刚刚|今日|今天|昨日|昨天|\d+\s*(?:分钟|小时|天|日|周|月)(?:内|前)?)活跃)$/;
+  function cleanName(v){return normalizeText(v.split(/\s*[·•|｜]\s*/)[0].replace(ACTIVE_SUFFIX,''));}
   function fieldText(el) {
     const value=displayed(el);
     const title=normalizeText(el.title);
@@ -649,34 +676,139 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     }
     return '';
   }
+  // Never use a description, a related vacancy or a company page as evidence
+  // for the currently selected job. Only compare paths, never query strings.
+  function primaryField(root,el) {
+    const other=el.closest(RELATED+','+DESCRIPTION);
+    return !other || !root.contains(other);
+  }
+  function detailText(root) {
+    // Do not let a recommendation satisfy a filter for the current vacancy.
+    // Keep innerText for ordinary branches and never modify the live panel.
+    const excluded=new Set(showing(root,RELATED));
+    if(!excluded.size)return displayed(root);
+    const parents=new Set();
+    for(const el of excluded){
+      for(let p=el.parentElement;p && p!==root;p=p.parentElement)parents.add(p);
+    }
+    function read(node) {
+      if(node.nodeType===3)return node.textContent;
+      if(node.nodeType!==1 || excluded.has(node) || !visible(node))return '';
+      if(node!==root && !parents.has(node))return displayed(node);
+      return Array.from(node.childNodes,read).join(' ');
+    }
+    return normalizeText(read(root));
+  }
+  const vacancyLink=el=>el.origin===location.origin && /^\/job_detail\/[^/]+\/?$/.test(el.pathname);
+  const isMore=el=>/^查看更多信息[›»→>]?$/.test(compact(displayed(el)));
   function jobLinks(root) {
     return showing(root,'a[href*="/job_detail/"]').filter(el=>
+      !(SPLIT_PATH.test(root.ownerDocument.location.pathname) && root.matches(DETAILS) && isMore(el)) &&
       (el.matches('.job-name,.job-title,.job-detail-title,.position-name,.detail-link,.job-detail-link') ||
         el.closest('.job-name,.job-title,.job-detail-title') || el.querySelector('.job-name,.job-title,.position-name')) &&
-      el.origin===location.origin && /^\/job_detail\/[^/]+\/?$/.test(el.pathname) &&
+      vacancyLink(el) && (!root.matches(DETAILS) || primaryField(root,el)) &&
       !el.closest('.recommend-list,.related-jobs,.job-recommend-list,.similar-jobs'));
   }
-  function readRole(root) {
-    const rawText=displayed(root);
-    const hunter=hunterMark(root,rawText);
+  // This phrase is a link label, not a general-purpose job ID selector.
+  // Current detail only. Never click it or search the page for a matching URL.
+  function moreLink(root,group,issues) {
+    const links=showing(root,'a[href]').filter(a=>isMore(a) && primaryField(root,a) && !a.closest(HR_GROUP+','+CO_AREA));
+    if(!links.length)return null;
+    if(!group){issues.push('未找到唯一招聘者区域');return null;}
+    if(links.length!==1 || !vacancyLink(links[0]) || group.contains(links[0]) ||
+      !(group.compareDocumentPosition(links[0])&4)){
+      issues.push('查看更多信息链接无效或不唯一');
+      return null;
+    }
+    return links[0];
+  }
+  function plainTitle(root,expected,issues) {
+    const head='.job-detail-header,.job-detail-head,.job-header,.job-detail-top,.job-info';
+    const title=readField(root,[':is('+head+') :is(.title,h1,h2,[role="heading"])','h1'], '岗位',issues,
+      el=>primaryField(root,el) && !el.closest(CO_AREA+','+HR_GROUP));
+    if(title || !expected)return title;
+    // Unlabelled text must match the entire card title, before the action row.
+    const button=actionButtons(root)[0];
+    if(!button)return '';
+    const candidates=showing(root,'div,span,strong,b,h2,h3').filter(el=>
+      !el.childElementCount && primaryField(root,el) && !el.closest(CO_AREA+','+HR_GROUP) &&
+      (el.compareDocumentPosition(button)&4) && compact(fieldText(el))===compact(expected));
+    if(candidates.length>1)issues.push('详情标题不唯一');
+    return candidates.length===1?fieldText(candidates[0]):'';
+  }
+  function recruiterLine(root,issues) {
+    const groups=topmost(showing(root,HR_GROUP).filter(el=>primaryField(root,el) && !el.closest(CO_AREA)));
+    // Some layouts expose only a heading with an activity marker and a
+    // neighbouring employer line. Require both in one local, distinct block.
+    if(!groups.length) {
+      for(const heading of showing(root,'h2,h3,[role="heading"]')){
+        const group=heading.parentElement, line=heading.nextElementSibling;
+        if(group===root || !primaryField(root,heading) || heading.closest(CO_AREA) || !visible(line) ||
+          !ACTIVE_SUFFIX.test(fieldText(heading)) || !/[·•|｜]/.test(displayed(line)) ||
+          !primaryField(root,line) || actionButtons(group).length)continue;
+        groups.push(group);
+      }
+    }
+    if(groups.length>1)issues.push('详情招聘者区域不唯一');
+    if(groups.length!==1)return {};
+    const group=groups[0];
+    const names=topmost(showing(group,'.boss-name,.name,.job-boss-name,.recruiter-name,.hr-name,h2,h3,[role="heading"]')
+      .filter(el=>primaryField(root,el) && !el.closest('.company-name,.brand-name')));
+    if(names.length>1)issues.push('招聘者姓名不唯一');
+    if(names.length!==1)return {group};
+    const name=names[0], person=cleanName(fieldText(name));
+    if(person.length>100 || AMBIGUOUS.test(person))issues.push('招聘者截断或不唯一');
+    // Only accept a short, separate employer/role line following the name
+    // inside the same recruiter area. A description or a second contact cannot fill it.
+    const parts=showing(group,'div,p,span,small,li').filter(el=>primaryField(root,el) &&
+      !name.contains(el) && !el.contains(name) && (name.compareDocumentPosition(el)&4) &&
+      /[·•|｜]/.test(displayed(el)) && !/^[·•|｜]$/.test(displayed(el)));
+    const lines=parts.filter(el=>!parts.some(other=>el!==other && el.contains(other)));
+    if(!lines.length)return {person,group};
+    const value=displayed(lines[0]);
+    const pair=/^([^·•|｜]{1,100})\s*[·•|｜]\s*([^·•|｜]{1,48})$/.exec(value);
+    if(lines.length!==1 || !pair || !pair[1].trim() || AMBIGUOUS.test(value) ||
+      !/(?:hr|招聘|人事|人力资源|经理|总监|主管|负责人|创始人|合伙人|总裁|总助|专员|工程师|ceo|cto|coo|boss|recruiter)/i.test(pair[2])) {
+      issues.push('招聘者公司与职务副标题无效或不唯一');
+      return {person,group};
+    }
+    return {person,group,company:normalizeText(pair[1])};
+  }
+  function readRole(root,expectedTitle='') {
     const issues=[];
+    const splitPanel=SPLIT_PATH.test(root.ownerDocument.location.pathname) && root.matches(DETAILS);
+    const primary=el=>!splitPanel || primaryField(root,el);
+    const rawText=splitPanel?detailText(root):displayed(root);
+    const hunter=hunterMark(root,rawText,primary);
     if(root.matches('[aria-busy="true"],.is-loading,.skeleton'))issues.push('职位信息仍在加载');
-    const jobName=readField(root,nameSelectors,'岗位',issues,el=>
-      !el.closest(CO_AREA+','+HR_AREA) && !el.querySelector('.job-salary,.salary,.salary-desc,.job-labels'));
-    const brandName=readField(root,orgSelectors,'公司',issues,el=>!el.closest(HR_AREA));
+    let jobName=readField(root,nameSelectors,'岗位',issues,el=>
+      primary(el) && !el.closest(CO_AREA+','+(splitPanel?HR_GROUP:HR_AREA)) && !el.querySelector('.job-salary,.salary,.salary-desc,.job-labels'));
+    let brandName=readField(root,orgSelectors,'公司',issues,el=>primary(el) && !el.closest(splitPanel?HR_GROUP:HR_AREA));
     // On /jobs the company link in the footer also uses the class "boss-name".
-    const recruiter=readField(root,hrSelectors,'招聘者',issues,el=>
-      !el.closest(CO_AREA) && !el.matches(ORG_FOOTER) && !el.closest('.job-title'),cleanName);
-    const salaryDesc=domText(root,['.salary','.job-salary','.salary-desc']);
-    const activeTimeDesc=domText(root,['.boss-active-time','.boss-active','.active-time','.active-time-desc']);
-    const job={jobName,brandName,recruiter,rawText,salaryDesc,jobLabels:rawText,contact:PRIOR.test(rawText),bossOnline:onlineNow(root,rawText),hunter};
+    let recruiter=readField(root,hrSelectors,'招聘者',issues,el=>
+      primary(el) && !el.closest(CO_AREA) && !el.matches(ORG_FOOTER) && !el.closest('.job-title'),cleanName);
     const paths=new Set(jobLinks(root).map(a=>a.pathname));
+    let needsLink=false;
+    if(splitPanel){
+      const line=recruiterLine(root,issues);
+      const more=moreLink(root,line.group,issues);
+      if(more)paths.add(more.pathname);
+      needsLink=!!more || !jobName || !!line.company || (!recruiter && !!line.person);
+      if(!jobName)jobName=plainTitle(root,expectedTitle,issues);
+      if(line.company && brandName && compact(line.company)!==compact(brandName))issues.push('详情公司信息冲突');
+      if(line.person && recruiter && compact(line.person)!==compact(recruiter))issues.push('详情招聘者信息冲突');
+      brandName=brandName || line.company || '';
+      recruiter=recruiter || line.person || '';
+    }
+    const salaryDesc=domText(root,['.salary','.job-salary','.salary-desc'],primary);
+    const activeTimeDesc=domText(root,['.boss-active-time','.boss-active','.active-time','.active-time-desc'],primary);
+    const job={jobName,brandName,recruiter,rawText,salaryDesc,jobLabels:rawText,contact:PRIOR.test(rawText),bossOnline:onlineNow(root,rawText,primary),hunter};
     const path=root.ownerDocument.location.pathname;
     if(DETAIL_PATH.test(path))paths.add(path);
     if(paths.size>1)issues.push('职位链接不唯一');
     const ref=paths.size===1?[...paths][0]:'';
     const key=JSON.stringify([compact(brandName),compact(jobName),compact(recruiter),ref]);
-    return {job,detail:{activeTimeDesc,postDescription:rawText},key,ref,issues,root};
+    return {job,detail:{activeTimeDesc,postDescription:rawText},key,ref,issues,root,needsLink};
   }
   function identityIssue(job) {
     const absent=missing(job);
@@ -719,12 +851,15 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   }
   function shared(a,b) {return b.rows.some(x=>x.identifiable && a.keys.has(x.key));}
   function actionButtons(root) {
-    return topmost(showing(root,ACTIONS).filter(el=>START.test(displayed(el)||labelOf(el))));
+    return topmost(showing(root,ACTIONS).filter(el=>(!root.matches(DETAILS) || primaryField(root,el)) && START.test(displayed(el)||labelOf(el))));
   }
-  function alreadyFiltered(row,config) {
+  function earlyReason(row,config) {
     const job=row.job;
-    return job.hunter || job.contact || /岗位已下线|职位已关闭|职位已下线|停止招聘|不再招聘/.test(job.rawText) ||
-      textHasAny(fuzzyText(job,row.detail),splitKeywords(config.excludeDescriptionKeywords));
+    if(job.hunter)return '过滤猎头';
+    if(job.contact)return '已有沟通或投递记录';
+    if(/岗位已下线|职位已关闭|职位已下线|停止招聘|不再招聘/.test(job.rawText))return '职位已关闭或下线';
+    if(textHasAny(fuzzyText(job,row.detail),splitKeywords(config.excludeDescriptionKeywords)))return '命中排除关键词';
+    return '';
   }
   function detailRoot(d) {
     if(DETAIL_PATH.test(d.location.pathname) && showing(d,'.job-banner').length) {
@@ -732,7 +867,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         .find(n=>n.querySelector('.job-banner') && n.querySelector('.job-boss-info,.boss-info') && actionButtons(n).length===1);
       if(root)return root;
     }
-    const roots=topmost(showing(d,DETAILS).filter(el=>!el.closest(CHAT) && !el.querySelector('.job-list-container')));
+    const roots=topmost(showing(d,DETAILS).filter(el=>!el.closest(CHAT+','+RELATED) && !el.querySelector('.job-list-container')));
     requireThat(roots.length<=1,'详情面板不唯一。');
     return roots[0]||null;
   }
@@ -747,32 +882,40 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     const selected=getJobCardElements(base.root.ownerDocument).filter(cardActive);
     return selected.length===1 && selected[0]===base.root;
   }
+  function checkSelection(b,d) {
+    const row=b.selection;
+    if(!row || row.root.ownerDocument!==d || b.phase==='return')return;
+    // A modal may leave the original listing visible. A different active row
+    // underneath it is interference even if the chat header has not changed.
+    if(b.phase==='select' || visible(row.root) || getJobCardElements(d).some(cardActive))
+      requireThat(selectedOnly(row),'工作页选中职位已改变，已停止。');
+  }
   // Partial company/title data needs a visible, exact same-origin vacancy path
   // on both sides. The title or the position of a card alone is never a key.
   function associate(base,panel,proof) {
     if(!panel || !visible(panel))return {problem:'未找到关联详情'};
-    const other=readRole(panel), left=base.job, right=other.job;
+    const left=base.job, other=readRole(panel,left.jobName), right=other.job;
     const linked=!!base.ref && base.ref===other.ref;
     if(other.issues.length)return {problem:other.issues.join('、')};
-    if(base.ref && other.ref && !linked)return {problem:'详情职位链接不匹配'};
+    if(base.ref && other.ref && !linked)return {problem:'详情职位链接不匹配',conflict:true};
     if(fields.some(([k])=>left[k] && right[k] && compact(left[k])!==compact(right[k])))
       return {problem:'详情与职位卡身份冲突',conflict:true};
     if(missing(left,true).length && !linked)return {problem:'缺少可核对的同一职位链接'};
     if(!right.jobName || (!right.brandName && !linked))return {problem:'详情缺少'+missing(right,true).join('、')};
     const sameDoc=panel.ownerDocument===base.root.ownerDocument;
-    if(sameDoc && (proof.mustBeSelected || getJobCardElements(panel.ownerDocument).some(cardActive)) &&
+    if(other.needsLink && (!linked || !sameDoc))return {problem:'详情缺少可核对的同一职位链接'};
+    if(sameDoc && (proof.split || proof.mustBeSelected || getJobCardElements(panel.ownerDocument).some(cardActive)) &&
       !selectedOnly(base))return {problem:'未选中目标职位卡'};
     // A reused panel may change the href before the recruiter and action
     // button. The new path alone cannot authorize use of a stale recruiter.
     if(sameDoc && proof.clicked && !left.recruiter && proof.previousHR &&
-      (panel===proof.previous || !proof.uniquePair) && compact(right.recruiter)===proof.previousHR)
+      (other.needsLink || panel===proof.previous || !proof.uniquePair) && compact(right.recruiter)===proof.previousHR)
       return {problem:'详情仍显示上一位招聘者'};
     if(!linked) {
       // Without matching paths, both primary fields must agree. In a split
       // view also require a unique active card and evidence of a fresh panel.
       if(!sameDoc || !proof.uniquePair)return {problem:'详情与列表无法唯一关联'};
       const refreshed=proof.clicked && (panel!==proof.previous || compact(right.recruiter)!==proof.previousHR);
-      if(proof.split && !selectedOnly(base))return {problem:'未选中目标职位卡'};
       if(proof.clicked ? !refreshed : !selectedOnly(base))return {problem:'详情未确认刷新'};
     }
     const job={...left,brandName:left.brandName||right.brandName,jobName:left.jobName||right.jobName,
@@ -781,7 +924,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     const issue=identityIssue(job);
     if(issue && !job.contact && !job.hunter)return {problem:issue};
     return {entry:{job,detail:{postDescription:right.rawText,activeTimeDesc:other.detail.activeTimeDesc||base.detail.activeTimeDesc},
-      root:panel,key:base.key},linked};
+      root:panel,key:base.key,detailRef:other.ref,needsLink:other.needsLink},linked};
   }
   function readProblem(base,why='') {
     const absent=missing(base.job,true);
@@ -792,12 +935,13 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   async function prepareRole(b,list,row) {
     const d=list.d;
     const base=freshEntry(b,row,d);
-    if(alreadyFiltered(base,config))return null;
+    const early=earlyReason(base,config);
+    if(early)return {skip:early,early:true};
     const absent=missing(base.job,true);
     if(base.issues.length || absent.length===2 || (absent.length && !base.ref))return readProblem(base);
     const direct=actionButtons(base.root);
     const before=detailRoot(d);
-    const split=/^\/web\/geek\/jobs\/?$/.test(d.location.pathname);
+    const split=SPLIT_PATH.test(d.location.pathname);
     const uniquePair=list.rows.filter(x=>compact(x.job.jobName)===compact(base.job.jobName) &&
       compact(x.job.brandName)===compact(base.job.brandName)).length===1;
     const proof={split,uniquePair,previous:before,previousHR:before?compact(readRole(before).job.recruiter):'',
@@ -817,13 +961,18 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         proof.clicked=true;
         clickOne(b,d,select);
       }
+      const trackSelection=()=>{
+        if(selectedOnly(base)){proof.mustBeSelected=true;b.selection=base;}
+        else requireThat(!proof.mustBeSelected,'工作页选中职位已改变，已停止。');
+      };
+      if(split)trackSelection();
       const until=performance.now()+detailGrace;
       const view=await awaitView(b,doc=>{
         requireThat(!isChat(doc),'选择职位时意外进入聊天，已停止。');
         noPopup(doc);
         if(doc===d) {
           freshEntry(b,base,d);
-          if(selectedOnly(base))proof.mustBeSelected=true;
+          trackSelection();
         } else {
           requireThat(DETAIL_PATH.test(doc.location.pathname) && !!base.ref && doc.location.pathname===base.ref,
             '打开的详情地址与目标职位不一致。');
@@ -833,7 +982,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         if(state.entry && (state.entry.job.contact || state.entry.job.hunter ||
           actionButtons(panel).length || (doc===d && direct.length))) {
           const entry=state.entry;
-          return {entry,panel,stamp:JSON.stringify([entry.job.brandName,entry.job.jobName,entry.job.recruiter,entry.detail.postDescription,state.linked])};
+          return {entry,panel,stamp:JSON.stringify([entry.job.brandName,entry.job.jobName,entry.job.recruiter,entry.detail.postDescription,entry.detailRef,entry.needsLink])};
         }
         if(performance.now()<until)return null;
         if(state.conflict && !absent.length)throw new Halt('职位卡与详情身份冲突，已停止。');
@@ -843,10 +992,12 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
       if(view.problem)return view;
       result=view.entry;detail=view.panel;
     }
-    if(alreadyFiltered(result,config))return null;
+    const excluded=earlyReason(result,config);
+    if(excluded)return {skip:excluded};
     const issue=identityIssue(result.job);
     if(issue)return readProblem(base,issue);
-    if(!applyFilters(result.job,result.detail,config).ok)return null;
+    const verdict=applyFilters(result.job,result.detail,config);
+    if(!verdict.ok)return {skip:verdict.reason};
     const buttons=detail && actionButtons(detail).length?actionButtons(detail):direct;
     if(!buttons.length)return readProblem(base,'缺少开聊入口');
     const button=unique(buttons,'职位没有唯一的可用“立即沟通”入口。');
@@ -858,9 +1009,10 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
       if(owner===d)sameSearch(b,{path:d.location.pathname,scope:searchScope(d)});
       if(detail)requireThat(detailRoot(owner)===detail,'关联详情面板发生变化。');
       const updated=detail?associate(currentBase,detail,proof).entry:currentBase;
-      requireThat(updated && !identityIssue(updated.job) && fields.every(([k])=>updated.job[k]===result.job[k]),
+      requireThat(updated && updated.detailRef===result.detailRef && updated.needsLink===result.needsLink &&
+        !identityIssue(updated.job) && fields.every(([k])=>updated.job[k]===result.job[k]),
         '开聊前的职位、公司或招聘者发生变化。');
-      if(alreadyFiltered(updated,config) || !applyFilters(updated.job,updated.detail,config).ok)return false;
+      if(earlyReason(updated,config) || !applyFilters(updated.job,updated.detail,config).ok)return false;
       const root=button===direct[0]?base.root:detail;
       const latest=actionButtons(root);
       requireThat(updated.job.rawText===result.job.rawText && latest.length===1 && latest[0]===button,'开聊前的职位或招聘信息发生变化。');
@@ -1139,10 +1291,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     }
     function guard(t) {
       const reject = msg => {if (!t.blocked) t.blocked=new Halt(msg);};
-      const onInput = e => {if (e.isTrusted && e.target!==batch.badge?.box) reject('检测到网页上的其他操作，已停止。');};
-      const pageChange = ()=>reject('页面被隐藏、关闭或切换，已停止。');
-      const actions=['pointerdown','keydown','input','drop','paste','submit'];
-      for (const type of actions) document.addEventListener(type,onInput,true);
+      const pageChange = e=>reject('页面被隐藏、关闭或切换，已停止（'+e.type+'）。');
       const routes=['pagehide','popstate','hashchange','visibilitychange'];
       for (const type of routes) window.addEventListener(type,pageChange,true);
       const observer = new MutationObserver(changes=>{
@@ -1172,7 +1321,6 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         attributeFilter:['class','style','hidden','disabled','aria-disabled','aria-hidden','aria-selected','src']});
       return () => {
         observer.disconnect();
-        for (const type of actions) document.removeEventListener(type,onInput,true);
         for (const type of routes) window.removeEventListener(type,pageChange,true);
       };
     }
@@ -1269,14 +1417,14 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
       checkIdentity();
       await sendPicture(t);
       await sendWords(t);
-      return true;
+      return {complete:true};
     } catch(err) {
       const failure=t.blocked||err;
       if(!t.started && failure instanceof Halt && failure.kind==='skipped') {
         samePage(batch,document);
         sameTarget(a);constraints(a);
         saveStage(key,'previous-or-skipped');
-        return false;
+        return {skip:failure.message};
       }
       throw failure;
     } finally {cleanup();}
@@ -1298,7 +1446,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     return controls[0];
   }
   async function resumeList(b,origin) {
-    b.phase='return';
+    b.phase='return';b.selection=null;
     for(let step=0;step<3;step++){
       const d=live(b);
       requireThat(d,'返回时工作页不可用。');
@@ -1331,7 +1479,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
     b.target={company:role.brandName,person:role.recruiter,job:role.jobName};
     const key=await ledgerKey(b.target);
     if (GM_getValue(key,'')!=='') {
-      b.skip++;show('running','已有沟通或待核实记录，跳过。');
+      recordSkip(b,'已有沟通或待核实记录');
       await resumeList(b,list);return;
     }
     await navigator.locks.request(key,{ifAvailable:true},async lock=>{
@@ -1339,7 +1487,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
       const remaining=b.lastOpen? PAUSE-(performance.now()-b.lastOpen) : 0;
       if(remaining>0){show('running','等待下一次开聊。');await pause(b,remaining);}
       if(!verify()){
-        b.skip++;show('running','岗位状态已变化或已沟通，跳过。');
+        recordSkip(b,'岗位状态已变化或已沟通');
         await resumeList(b,list);return;
       }
       unused(key);
@@ -1358,9 +1506,9 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         return {d,stamp:JSON.stringify([d.URL,...showing(pane,HEAD).map(displayed)])};
       },'开聊结果不明，请人工检查，不会再点一次。',430);
       samePage(b,view.d);
-      const complete=await deliver(b,view.d,entry,key);
-      if(complete){b.done++;show('running','图片与文字均已获回执，正在返回。');}
-      else {b.skip++;show('running','已有发言或不符合条件，跳过并返回。');}
+      const result=await deliver(b,view.d,entry,key);
+      if(result.complete){b.done++;show('running','图片与文字均已获回执，正在返回。');}
+      else recordSkip(b,result.skip);
       await resumeList(b,list);
     });
   }
@@ -1425,17 +1573,21 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
   function pageProgress() {
     return {valid:0,broken:0,blank:0,checked:0,waitUntil:0};
   }
+  function recordSkip(b,reason) {
+    b.skip++;
+    const message='第 '+b.pages+' 页，第 '+b.seen+' 个扫描项已跳过，'+reason.replace(/。$/,'')+'。';
+    $('issues').hidden=false;
+    $('issueSummary').textContent='查看 '+b.skip+' 项跳过记录（识别问题 '+b.issueCount+' 项）';
+    $('issueHistory').append((b.skip===1?'':'\n')+message);
+    show('running',message);
+  }
   function recordProblem(b,issue) {
     const p=b.progress;
     p.broken++;
     p.blank=issue.blank?p.blank+1:0;
-    const message='第 '+b.pages+' 页，第 '+b.seen+' 个扫描项已跳过，'+issue.problem+'。';
     b.problems.set(issue.problem,(b.problems.get(issue.problem)||0)+1);
-    b.history.push(message);
-    $('issues').hidden=false;
-    $('issueSummary').textContent='查看 '+b.history.length+' 项识别问题';
-    $('issueHistory').textContent=b.history.join('\n');
-    show('running',message);
+    b.issueCount++;
+    recordSkip(b,issue.problem);
     requireThat(p.blank<3,'列表适配失败，连续 3 张卡片均无法读取公司和岗位，已停止。');
   }
   async function processQueue(b,source) {
@@ -1480,30 +1632,28 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
         continue;
       }
       requireThat(b.seen<2000,'已达到本轮 2000 条扫描上限。');
-      b.phase='select';
+      b.selection=null;b.phase='select';
       b.visited.add(row.visit);
       b.seen++;p.checked++;
       b.target={company:row.job.brandName,job:row.job.jobName,person:row.job.recruiter};
       show('running','正在检查职位和筛选条件。');
       if(first.diagnoseOnly) {
         requireThat(!row.identifiable,'列表已更新，请重新核对搜索条件。');
-        b.skip++;
-        if(!alreadyFiltered(row,config))recordProblem(b,readProblem(row));
-        else {p.blank=0;paint(b);}
+        const reason=earlyReason(row,config);
+        if(!reason)recordProblem(b,readProblem(row));
+        else {p.blank=0;recordSkip(b,reason);}
         continue;
       }
       const prepared=await prepareRole(b,list,row);
-      if(prepared?.problem) {
-        b.skip++;
+      if(prepared.problem) {
         recordProblem(b,prepared);
         await resumeList(b,list);
         continue;
       }
       p.blank=0;
-      if(!prepared) {
-        b.skip++;
-        if(!alreadyFiltered(row,config))p.valid++;
-        paint(b);
+      if(prepared.skip) {
+        recordSkip(b,prepared.skip);
+        if(!prepared.early)p.valid++;
         await resumeList(b,list);continue;
       }
       p.valid++;
@@ -1513,7 +1663,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
 
   function finalNote(b) {
     const detail=[...b.problems].map(([reason,count])=>reason+' × '+count).join('，');
-    return ' 开聊 '+b.opened+'，图文完成 '+b.done+'，跳过 '+b.skip+'。'+(detail?' 列表识别问题共 '+b.history.length+' 项，'+detail+'。':'');
+    return ' 开聊 '+b.opened+'，图文完成 '+b.done+'，跳过 '+b.skip+'。'+(detail?' 列表识别问题共 '+b.issueCount+' 项，'+detail+'。':'');
   }
 
   async function run(event) {
@@ -1531,7 +1681,7 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
       requireThat(source,'列表适配失败，请打开受支持的职位列表，确认筛选条件并关闭旧聊天框。');
       const settings={max,word,photo:picture,paging:$('paging').checked,path:source.path,scope:source.scope};
       b=running={...settings,rev:version,pages:1,seen:0,opened:0,done:0,skip:0,phase:'ready',
-        seenPages:new Set(),visited:new Set(),halt:null,progress:pageProgress(),problems:new Map(),history:[]};
+        seenPages:new Set(),visited:new Set(),halt:null,progress:pageProgress(),problems:new Map(),issueCount:0};
       $('issues').hidden=true;$('issueHistory').textContent='';
       busy(true);paint(b);
       if(todayCount()>=MAX_DAY){show('done','今日已达本地开聊上限。');return;}
@@ -1548,12 +1698,12 @@ textarea{display:block;resize:vertical;padding:6px 8px;background:#fbfdfd;border
       const cause=b?.halt||err;
       const reason=cause instanceof Halt?cause.message:'工作页或防重存储异常。';
       const pending={opening:'开聊待核实。',photo:'图片待核实，未提交文字。',compose:'图片已确认，未点击文字发送。',text:'图片已确认，文字待核实。'};
-      show('stopped',reason+(pending[b?.phase]||'')+(b?finalNote(b):''));
+      show('stopped',scanNote(b)+reason+(pending[b?.phase]||'')+(b?finalNote(b):''));
     } finally {
       if(b) {
         try {b.unwatch?.();}catch{}
         running=null;busy(false);
-        $('target').textContent=b.target?[b.target.company,b.target.person,b.target.job].filter(Boolean).join(' · '):'队列已结束。';
+        $('target').textContent=targetLabel(b)||'队列已结束。';
         ++version;
       }else invalidateAfterError();
     }
