@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="158" height="22" viewBox="0 0 158 22" role="img" aria-label="offline tests 82 passed">
-  <title>offline tests 82 passed</title>
-  <rect width="158" height="22" rx="5" fill="#294451"/>
-  <path d="M82 0h71a5 5 0 0 1 5 5v12a5 5 0 0 1-5 5H82Z" fill="#117451"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="22" viewBox="0 0 168 22" role="img" aria-label="offline tests 118 passed">
+  <title>offline tests 118 passed</title>
+  <rect width="168" height="22" rx="5" fill="#294451"/>
+  <path d="M82 0h81a5 5 0 0 1 5 5v12a5 5 0 0 1-5 5H82Z" fill="#117451"/>
   <g font-family="Verdana,Arial,sans-serif" font-size="12" text-anchor="middle" fill="#fff">
     <text x="41" y="15">offline tests</text>
-    <text x="120" y="15" font-weight="bold">82 passed</text>
+    <text x="125" y="15" font-weight="bold">118 passed</text>
   </g>
 </svg>

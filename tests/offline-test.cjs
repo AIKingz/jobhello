@@ -10,7 +10,7 @@ const meta = source.match(/^\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/u)?
 assert(meta, 'missing userscript header');
 const value = key => meta.split(/\r?\n/).find(line => line.startsWith('// @'+key+' '))?.trim().split(/\s+/).slice(2).join(' ');
 assert.equal(value('name'), 'JobHello');
-assert.equal(value('version'), '2.0.0');
+assert.equal(value('version'), '2.0.1');
 assert.equal(value('namespace'), 'https://github.com/AIKingz/jobhello');
 assert.equal(value('homepageURL'), value('namespace'));
 assert.equal(value('supportURL'), value('namespace')+'/issues');
@@ -19,11 +19,11 @@ assert.equal(value('updateURL'), value('downloadURL'));
 assert.equal(value('license'), 'MIT');
 assert(source.replace(/\r\n/g, '\n').includes(fs.readFileSync(path.join(__dirname, '..', 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim()));
 assert.deepEqual([...meta.matchAll(/^\/\/ @grant\s+(\S+)/gm)].map(x=>x[1]).sort(), ['GM_getValue','GM_setValue']);
-const executablePath = process.env.CHROME_BIN || [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/chromium','/usr/bin/google-chrome'
-].find(p => fs.existsSync(p));
+const browsers = process.platform==='win32' ? [
+  process.env.ProgramFiles && path.join(process.env.ProgramFiles,'Google','Chrome','Application','chrome.exe'),
+  process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'],'Microsoft','Edge','Application','msedge.exe')
+] : ['/usr/bin/chromium','/usr/bin/google-chrome'];
+const executablePath=process.env.CHROME_BIN || browsers.find(p=>p && fs.existsSync(p));
 const chatMarkup =   '<section class="chat-conversation">' +
   '<div class="chat-header"><span class="boss-name">演示者甲</span><span class="company-name">示例研究所</span><span class="job-name">演示岗位</span></div>' +
   '<div class="chat-record" role="log"><div class="empty-tip">暂无聊天记录</div></div>' +
@@ -226,11 +226,100 @@ function boot({pages,mode,markup}) {
     document.querySelector('.job-detail-box')?.remove();
     root.append(el);
   }
+  // Synthetic two-pane search results. In this layout the footer's boss-name
+  // belongs to the company. Only the associated detail shows the recruiter.
+  function splitCard(it,list,root) {
+    const card=document.createElement('li');
+    card.className='job-card-box';
+    card.style='min-height:44px;margin:8px';
+    list.append(card);
+    const ref=id=>'/job_detail/demo-'+id+'.html';
+    const panelFor=()=>{
+      if(it.frozen)return;
+      if(it.reuse) {
+        // A reused detail pane can update its path before the recruiter or CTA.
+        root.querySelector('.job-detail-box .job-name').href=ref(it.id);
+        return;
+      }
+      const panel=document.createElement('section');
+      panel.className='job-detail-box';
+      panel.innerHTML='<div class="job-info"><a class="job-name"></a></div><div class="job-company-info"><span class="name"></span></div><div class="job-boss-info"><b class="name"></b></div>';
+      const title=panel.querySelector('.job-name');
+      title.textContent=it.job;
+      if(!it.noDetailRef)title.href=ref(it.wrongRef?999:it.id)+'?source=panel';
+      if(it.unrelatedLink) {
+        const related=document.createElement('a');related.href=ref(it.id);related.textContent='职位描述中的其他链接';
+        panel.append(related);
+      }
+      panel.querySelector('.job-company-info .name').textContent=it.corrupt?'冲突的公司':it.company;
+      const who=panel.querySelector('.job-boss-info .name');
+      if(!it.missingHR) {
+        if(it.slowHR)setTimeout(()=>{who.textContent=it.person;},1050);
+        else who.textContent=it.person;
+      }
+      if(it.noDetailCompany)panel.querySelector('.job-company-info').remove();
+      if(it.splitHunter)panel.insertAdjacentHTML('afterbegin','<span class="job-tag" title="猎头职位">标</span>');
+      open(it,panel,false);
+      if(it.driftRef || it.driftActive) {
+        const btn=panel.querySelector('.btn-startchat');
+        btn.scrollIntoView=function(o){
+          Element.prototype.scrollIntoView.call(this,o);
+          delete this.scrollIntoView;
+          queueMicrotask(()=>{
+            if(it.driftActive) {
+              card.classList.remove('active');
+              list.querySelectorAll('.job-card-box')[1].classList.add('active');
+            } else title.href=ref(999);
+          });
+        };
+      }
+      root.querySelector('.job-detail-box')?.remove();
+      root.append(panel);
+    };
+    function populate(){
+      if(it.busy) card.setAttribute('aria-busy','true');
+      if(it.blank) {card.innerHTML='<div>待加载</div>';return;}
+      card.innerHTML='<div class="job-info"><div class="job-title"><a class="job-name"></a><span class="job-salary">薪资面议</span></div></div>'+
+        '<div class="job-card-footer"><a class="boss-info"><span class="boss-name"></span></a><span class="company-location">示例城市</span></div>';
+      const title=card.querySelector('.job-name');
+      if(!it.noRef)title.href=ref(it.id)+'?source=list';
+      title.textContent=it.noTitle?'查看详情':it.job;
+      if(it.noTitle) {title.className='detail-link';title.parentElement.className='more-link';}
+      if(it.titleTip) {title.textContent=it.job.slice(0,2)+'…';title.title=it.job;}
+      card.querySelector('.boss-info').href='/gongsi/demo-'+it.id+'.html';
+      if(!it.noCompany)card.querySelector('.boss-name').textContent=it.company;
+      if(it.ambiguous)card.querySelector('.boss-info').insertAdjacentHTML('beforeend','<span class="boss-name">另一家示例企业</span>');
+      if(it.hunter==='pseudo')card.classList.add('demo-hunter');
+      if(it.hunter==='alt')card.insertAdjacentHTML('afterbegin','<img class="job-tag-icon" alt="猎头" width="12" height="12">');
+      if(it.hunter==='ribbon')card.insertAdjacentHTML('afterbegin','<span class="job-tag-icon demo-hunter"></span>');
+      if(it.hunter==='late') {
+        card.setAttribute('aria-busy','true');
+        setTimeout(()=>{card.insertAdjacentHTML('afterbegin','<i class="job-tag-icon" alt="猎头职位" style="display:block;width:12px;height:12px"></i>');card.setAttribute('aria-busy','false');},1400);
+      }
+      if(it.hunter==='label')card.insertAdjacentHTML('afterbegin','<i style="display:inline-block;width:8px;height:8px" aria-label="猎头"></i>');
+      if(it.hunter==='class')card.insertAdjacentHTML('afterbegin','<i style="display:inline-block;width:8px;height:8px" class="icon-headhunter"></i>');
+      if(it.hunter==='title')card.insertAdjacentHTML('afterbegin','<span title="猎头职位">标</span>');
+      if(it.hunter==='text')card.insertAdjacentHTML('afterbegin','<span>猎头</span>');
+      if(it.active) {card.classList.add('active');panelFor();}
+      title.onclick=e=>{
+        e.preventDefault();note('detail:'+it.id);
+        list.querySelectorAll('.active').forEach(n=>n.classList.remove('active'));
+        card.classList.add('active');
+        if(it.gate){root.insertAdjacentHTML('afterbegin','<div role="alert">安全验证</div>');return;}
+        if(it.latePanel)setTimeout(panelFor,950);
+        else panelFor();
+      };
+    }
+    if(it.delayed) {card.innerHTML='<div>加载中</div>';setTimeout(populate,1450);}
+    else populate();
+  }
   function list(n,append=false) {
     const root=document.querySelector('main');
     if(!append) root.innerHTML='<div class="city-sel">示例城市</div><input class="search-input" value="前端"><div class="job-list-container"></div>';
     const list=root.querySelector('.job-list-container');
+    if(mode==='jobsOuter')root.classList.add('job-detail-container');
     for(const it of pages[n-1]) {
+      if(it.split) {splitCard(it,list,root);continue;}
       const card=document.createElement('article');card.className='job-card-wrapper';fill(card,it);
       if (mode==='changed' && window.opener) card.querySelector('.company-name').textContent='其他公司';
       if(it.needDetail) {
@@ -271,7 +360,10 @@ function boot({pages,mode,markup}) {
     pager.append(next);root.append(pager);
   }
   const render=list;
-  if(location.pathname==='/web/geek/job') render(pageNum);
+  if(location.pathname==='/web/geek/jobs' && mode==='jobsLateList'){
+    document.querySelector('main').innerHTML='<div class="city-sel">示例城市</div><input class="search-input" value="前端"><div class="job-list-container"></div>';
+    setTimeout(()=>render(pageNum),1300);
+  } else if(['/web/geek/job','/web/geek/jobs'].includes(location.pathname)) render(pageNum);
   else {
     const it=byId(new URL(location.href).searchParams.get('id'));
     if (location.pathname.startsWith('/job_detail/')) detail(it,document.querySelector('main'),true);
@@ -284,7 +376,50 @@ function success(id,dialog=false){
     id+'-text:'+word,id+'-native-text-receipt','back:'+id];
 }
 const single=(mode='ok')=>[[item(1,mode),item(2)]];
+const split=(id,props={})=>item(id,'ok',{split:true,...props});
 const tests=[
+  ['jobsUnrelatedLink',[[split(1,{noCompany:true,noDetailRef:true,unrelatedLink:true}),split(2)]],{skip:1,info:'公司'},['detail:1','detail:2',...success(2)]],
+  ['jobsBusyOne',[[split(1,{busy:true}),split(2)]],{skip:1,info:'仍在加载'},['detail:2',...success(2)]],
+  ['jobsOuter',[[split(1)]],{opened:1},['detail:1',...success(1)]],
+  ['jobsHunterAlt',[[split(1,{hunter:'alt'}),split(2,{hunter:'ribbon'}),split(3)]],{skip:2,opened:1},['detail:3',...success(3)]],
+  ['jobsDelayedTag',[[split(1,{hunter:'late'}),split(2)]],{skip:1,opened:1},['detail:2',...success(2)]],
+  ['jobsReusedPane',[[split(1,{active:true,hunter:'label'}),split(2,{job:'演示岗位1',company:'示例团队1',reuse:true})]],
+    {halt:true,opened:0},['detail:2']],
+  ['jobsActiveChanged',[[split(1,{active:true,driftActive:true}),split(2)]],{halt:true,opened:0},[]],
+  ['jobsNoDetailCompany',[[split(1,{noDetailCompany:true})]],{opened:1},['detail:1',...success(1)]],
+  ['jobsPartialNoCompany',[[split(1,{noDetailCompany:true,noCompany:true}),split(2)]],{skip:1,info:'公司'},['detail:1','detail:2',...success(2)]],
+  ['jobsDoubleReceipt',[[item(1,'failure',{split:true}),split(2)]],{halt:true,opened:1},['detail:1','open:1','1-image:image/png']],
+  ['jobsChatMismatch',[[item(1,'otherPerson',{split:true}),split(2)]],{halt:true,opened:1},['detail:1','open:1']],
+  ['jobsSkipOne',[[split(1,{noCompany:true,noRef:true}),split(2)]],{skip:1,info:'缺少公司'},['detail:2',...success(2)]],
+  ['jobsSkipTitle',[[split(1,{noTitle:true,noRef:true}),split(2)]],{skip:1,info:'缺少岗位'},['detail:2',...success(2)]],
+  ['jobsSkipAmbiguous',[[split(1,{ambiguous:true}),split(2)]],{skip:1,info:'公司'},['detail:2',...success(2)]],
+  ['jobsHunter',[[split(1,{hunter:'pseudo',active:true}),split(2,{hunter:'label'}),split(3,{hunter:'class'}),split(4,{hunter:'title'}),split(5,{hunter:'text'}),split(6)]],
+    {skip:5,opened:1},['detail:6',...success(6)]],
+  ['jobsHunterHiddenFields',[[split(1,{hunter:'label',noCompany:true,noTitle:true}),split(2,{splitHunter:true}),split(3)]],
+    {skip:2,opened:1},['detail:2','detail:3',...success(3)]],
+  ['jobsActive',[[split(1,{active:true,noDetailRef:true}),split(2,{noDetailRef:true})]],{opened:2},[...success(1),'detail:2',...success(2)]],
+  ['jobsLateFields',[[split(1,{delayed:true,slowHR:true})]],{skip:0},['detail:1',...success(1)]],
+  ['jobsLateList',[[split(1)]],{skip:0},['detail:1',...success(1)]],
+  ['jobsLatePanel',[[split(1,{latePanel:true,noDetailRef:true})]],{skip:0},['detail:1',...success(1)]],
+  ['jobsTitleTip',[[split(1,{titleTip:true})]],{},['detail:1',...success(1)]],
+  ['jobsByPath',[[split(1,{noCompany:true}),split(2,{noTitle:true})]],{opened:2},['detail:1',...success(1),'detail:2',...success(2)]],
+  ['jobsNoLinkBack',[[split(1,{noCompany:true,noDetailRef:true}),split(2)]],{skip:1,info:'公司'},['detail:1','detail:2',...success(2)]],
+  ['jobsWrongPath',[[split(1,{noCompany:true,wrongRef:true}),split(2)]],{skip:1,info:'公司'},['detail:1','detail:2',...success(2)]],
+  ['jobsWrongPathExactNames',[[split(1,{wrongRef:true})]],{halt:true,opened:0},['detail:1']],
+  ['jobsWrongOrg',[[split(1,{noTitle:true,corrupt:true})]],{halt:true,opened:0},['detail:1']],
+  ['jobsDriftRef',[[split(1,{driftRef:true}),split(2)]],{halt:true,opened:0},['detail:1']],
+  ['jobsSameNamesStale',[[split(1,{active:true,hunter:'label',noDetailRef:true}),split(2,{job:'演示岗位1',company:'示例团队1',frozen:true,noDetailRef:true})]],
+    {halt:true,opened:0},['detail:2']],
+  ['jobsMissingHR',[[split(1,{missingHR:true}),split(2)]],{skip:1,info:'招聘者'},['detail:1','detail:2',...success(2)]],
+  ['jobsIncompletePage',[[split(1,{noCompany:true,noRef:true}),split(2,{noTitle:true,noRef:true})],[split(3)]],
+    {halt:true,skip:2,opened:0,info:'列表适配失败'},[]],
+  ['jobsBlank',[[split(1,{blank:true}),split(2,{blank:true}),split(3,{blank:true}),split(4)],[split(5)]],
+    {halt:true,skip:3,opened:0,info:'列表适配失败'},[]],
+  ['jobsAllBlank',[[split(1,{blank:true}),split(2,{blank:true})],[split(3)]],{halt:true,skip:2,opened:0,info:'列表适配失败'},[]],
+  ['jobsGate',[[split(1,{noCompany:true,gate:true}),split(2)]],{halt:true,opened:0,info:'验证'},['detail:1']],
+  ['jobsMixedOrder',[[split(1),item(2)]],{opened:2},['detail:1',...success(1),...success(2)]],
+  ['jobsLaterPage',[[split(1)],[split(2,{noCompany:true,noRef:true})],[split(3)]],{halt:true,skip:1,opened:1,confirmed:1,info:'列表适配失败'},['detail:1',...success(1),'next:1']],
+  ['oldPathBadRow',[[item(1,'ok',{company:''}),item(2)]],{skip:1,info:'缺少公司'},success(2)],
   ['anchor',[[item(1,'ok',{anchor:true})]],{},success(1)],
   ['browserBack',[[item(1,'browserBack',{full:true}),item(2)]],{},[...success(1).slice(0,-1),...success(2)]],
   ['stalePanel',[[item(1,'ok',{needDetail:true})]],{halt:true},['detail:1']],
@@ -307,7 +442,7 @@ const tests=[
   ['detail',[[item(1,'ok',{needDetail:true,detail:'CSS 外派'}),item(2,'ok',{needDetail:true,detail:'CSS'})]],{include:'CSS',exclude:'外派'},['detail:1','detail:2',...success(2)]],
   ['detailFull',[[item(1,'ok',{needDetail:'full'}),item(2)]],{},['detail:1',...success(1),...success(2)]],
   ['badDetail',[[item(1,'ok',{needDetail:true,corrupt:true}),item(2)]],{halt:true},['detail:1']],
-  ['missingHR',[[item(1,'ok',{missingHR:true}),item(2)]],{halt:true},[]],
+  ['missingHR',[[item(1,'ok',{missingHR:true}),item(2)]],{skip:1,info:'招聘者'},success(2)],
   ['quota',single(),{halt:true},[]],
   ['blocked',single(),{halt:true},[]],
   ['changed',single(),{halt:true},[]],
@@ -360,22 +495,23 @@ async function run() {
       }
       return c.toDataURL().split(',')[1];
     }));
-    const doc='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>body{font:16px sans-serif}.chat-conversation{width:580px}.chat-record{min-height:100px}img{width:60px}.chat-header span{margin-right:10px}#chat-input{min-height:32px;border:1px solid}article{margin:16px}</style><body><main></main><script>'+
+    const doc='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>body{font:16px sans-serif}.chat-conversation{width:580px}.chat-record{min-height:100px}img{width:60px}.chat-header span{margin-right:10px}#chat-input{min-height:32px;border:1px solid}article{margin:16px}.demo-hunter::before{content:"猎头"}.job-list-container:has(.job-card-box){float:left;width:36%}.job-detail-box{padding:14px}.job-list-container:has(.job-card-box)~.job-detail-box{margin-left:38%}.chat-dialog{clear:both}</style><body><main></main><script>'+
       simulateChat.toString()+'\n('+boot.toString()+')('+JSON.stringify({pages,mode,markup:chatMarkup})+');</script><script>'+source+'</script></body></html>';
     await context.route('**/*',route=>{
       const u=new URL(route.request().url());
       if (u.hostname==='offline.invalid' && ['/sent.png','/wrong.png','/other.png'].includes(u.pathname))
         return route.fulfill({contentType:'image/png',body:Buffer.from(u.pathname==='/sent.png'?png:u.pathname==='/other.png'?other:wrong,'base64')});
-      if (u.hostname==='offline.invalid' && (['/web/geek/job','/web/geek/chat'].includes(u.pathname)||u.pathname.startsWith('/job_detail/')))
+      if (u.hostname==='offline.invalid' && (['/web/geek/job','/web/geek/jobs','/web/geek/chat'].includes(u.pathname)||u.pathname.startsWith('/job_detail/')))
         return route.fulfill({contentType:'text/html; charset=utf-8',body:doc});
       blocked++;return route.abort();
     });
     const q=id=>page.locator('#jobhello-panel').locator('#'+id);
     const log=async()=>page.evaluate(()=>JSON.parse(localStorage.getItem('test-only')||'[]'));
     async function start() {
-      await page.goto(base);
+      await page.goto(mode.startsWith('jobs')?base.replace('/geek/job?', '/geek/jobs?'):base);
       assert.equal(await q('max').count(),1,'missing automatic queue panel');
       assert.equal(await page.locator('#jobhello-panel').locator('header b').innerText(),'JobHello');
+      assert((await page.locator('#jobhello-panel').locator('header small').innerText()).includes(value('version')));
       await q('words').fill(word);
       await q('max').fill(String(opts.max||10));
       if (opts.paging===false) await q('paging').uncheck();
@@ -418,6 +554,14 @@ async function run() {
         assert.equal(await ending(),opts.halt?'stopped':'done');
         const count=opts.confirmed??(opts.halt?0:expected.filter(e=>e.endsWith('-native-text-receipt')).length);
         assert.equal(Number(await q('done').innerText()),count,'success count');
+        for(const key of ['opened','skip']) if(key in opts) assert.equal(Number(await q(key).innerText()),opts[key],key);
+        if(opts.info) assert((await q('status').innerText()).includes(opts.info),'missing diagnostic: '+opts.info);
+        if(opts.info && opts.skip) {
+          const summary=await q('issueHistory').textContent();
+          assert(summary.includes('跳过') && !/示例团队|演示岗位|测试联系人/.test(summary),'missing or unredacted issue history');
+          if(opts.info!=='列表适配失败')assert(summary.includes(opts.info),'field reason must remain on screen');
+        }
+        if(opts.opened===0)assert(!await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('gm-bif:attempt:')||k==='gm-bif:day:v2')),'opening marker without an opening');
       }
       const events=await log();
       assert(!events.some(e=>e.includes('attachment!')));

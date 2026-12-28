@@ -1,12 +1,12 @@
-# JobHello 2.0.0 · 离线验证
+# JobHello 2.0.1 · 离线验证
 
 [返回首页](../README.md) · [测试源码](../tests/offline-test.cjs) · [安装脚本](../jobhello.user.js)
 
 ## 结果
 
-**82 项通过，0 项失败，0 个未匹配的页面请求。** 用户脚本和测试程序均通过 Node 语法检查。测试环境为 Windows、Node.js 24.14.0、Playwright 1.62.1、Chrome 159.0.8154.113。
+**118 项通过，0 项失败，0 个未匹配的页面请求。** 用户脚本和测试程序均通过 Node 语法检查。测试环境为 Windows、Node.js 24.14.0、Playwright 1.62.1、Chrome 159.0.8154.113。
 
-本次验证针对仓库中的 `jobhello.user.js`，SHA-256 为 `daa326a1c33a2ee71428ea06d36e598065e69d4d34e3db7267fdb50eef3be389`。没有使用真实的求职账号、简历、聊天记录或投递目标。
+本次验证针对仓库中的 `jobhello.user.js`，SHA-256 为 `e177f9c4b77d48eaaa5bf17822bb2c750ff40fa4624f6cdcb94db4dae8abe458`。没有使用真实的求职账号、简历、聊天记录或投递目标。
 
 ## 如何复现
 
@@ -26,12 +26,30 @@ node tests/offline-test.cjs
 若浏览器未自动找到，可将 `CHROME_BIN` 设为本机 Chromium 系浏览器的可执行文件路径。也可只跑一部分用例。
 
 ```sh
+node tests/offline-test.cjs jobsSkipOne jobsHunterAlt jobsBusyOne jobsByPath jobsWrongPath jobsReusedPane jobsBlank jobsIncompletePage oldPathBadRow
 node tests/offline-test.cjs multi fullPages drift history failure dedupe interruptedAgain stopBetween legacy
 ```
 
 测试会建立断网的临时浏览器上下文，禁用 Service Worker。只向保留域名 `offline.invalid` 返回内存中构造的示例职位、会话与合成图形。其他请求全部拒绝并计入失败条件。测试页使用本地模拟的 GM 存储，并为断言临时开放 Shadow DOM。上述替换仅存在于测试文件中。
 
-## 覆盖范围
+## 2.0.1 的列表回归
+
+新增 36 项场景，覆盖复数路径 `/web/geek/jobs` 和旧路径 `/web/geek/job`。双栏页面、卡片链接、招聘者、公司与对话都由测试程序合成。未保存或重放真实网页。对原有 `missingHR` 用例调整了预期，首卡缺招聘者时跳过，第二张有效卡片仍须完成两次回执。
+
+| 场景 | 代表用例 | 必须满足的结果 |
+| --- | --- | --- |
+| 首张卡异常 | `jobsSkipOne`、`jobsSkipTitle`、`jobsSkipAmbiguous`、`jobsMissingHR`、`oldPathBadRow` | 显示缺失字段或歧义，按卡计数，不打开该卡的会话，继续处理有效卡片 |
+| 猎头与延迟 | `jobsHunter`、`jobsHunterAlt`、`jobsDelayedTag`、`jobsLateList`、`jobsLateFields`、`jobsBusyOne` | 处理图片、样式与无障碍标签，等候延迟字段，单卡持续加载不能卡住整页 |
+| 详情补全 | `jobsByPath`、`jobsWrongPath`、`jobsNoLinkBack`、`jobsUnrelatedLink` | 左卡缺公司或岗位时，核对唯一站内职位路径与其余字段，拒绝不匹配、缺乏关联依据或来自描述区的链接 |
+| 防止串岗 | `jobsReusedPane`、`jobsSameNamesStale`、`jobsDriftRef`、`jobsActiveChanged` | 即使职位链接先更新，也要防止沿用上一位招聘者和按钮，选中项或职位链接变化后不点击开聊 |
+| 终止与计数 | `jobsBlank`、`jobsAllBlank`、`jobsIncompletePage`、`jobsLaterPage`、`jobsGate` | 连续三张卡都缺公司与岗位、整页待核对的条目不可解析或出现验证时停止，避免无限翻页 |
+| 会话保护 | `jobsDoubleReceipt`、`jobsChatMismatch` | 图片失败不发通用语，会话对象不符时不发图文，均不处理下一位 |
+
+列表初次读取时，未完整的字段有约 2.4 秒的加载宽限。进入详情后等待约 4 秒补齐相关字段，再检查状态稳定性。整页加载或导航仍受独立超时约束。单轮另设 100 页与 2,000 个扫描项的上限。
+
+字段选择参考了公开的[职位卡结构示例](https://github.com/browser-use/browser-harness/blob/de55c38e906e9ab42c36e5dd8551d49cfa573190/agent-workspace/domain-skills/BOSS-zhipin/job-search.md?plain=1#L284-L294)和[角标选择器示例](https://github.com/ufownl/auto-zhipin/blob/9c353d7c3495d96770ea56030bd01f2b1033d902/boss_zhipin.py#L159-L162)。这些示例只能帮助构造测试，不代表所有线上页面都使用相同结构。
+
+## 其他覆盖范围
 
 | 方向 | 代表用例 | 验证内容 |
 | --- | --- | --- |
@@ -47,7 +65,7 @@ node tests/offline-test.cjs multi fullPages drift history failure dedupe interru
 
 ## 面板截图
 
-[README 中的截图](panel.png) 由 `guard` 用例在离线模拟页面上截取。预览使用程序绘制的 DEMO 占位图。默认测试不会写出截图。若需要重现，可在 PowerShell 中运行下列命令，结果会覆盖本地的 `docs/panel.png`。
+[README 中的截图](panel.png) 为 2.0.0 版本示意，由 `guard` 用例在离线模拟页面上截取。预览使用程序绘制的 DEMO 占位图。默认测试不会写出截图。若需要重现，可在 PowerShell 中运行下列命令，结果会覆盖本地的 `docs/panel.png`。
 
 ```powershell
 $env:JOBHELLO_SCREENSHOT = '1'
