@@ -1,0 +1,14 @@
+node_modules/
+playwright-report/
+test-results/
+*.log
+.env
+.env.*
+*.zip
+*.pdf
+*.jpg
+*.jpeg
+*.png
+!docs/panel.png
+.DS_Store
+Thumbs.db
